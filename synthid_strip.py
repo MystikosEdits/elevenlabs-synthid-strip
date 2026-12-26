@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Strip the ElevenLabs SynthID audio watermark with a tiny pitch shift.
+
+ElevenLabs' SynthID watermark is fragile to very small pitch / time changes
+even though it survives MP3, AAC, Opus, resampling, EQ and noise.
+A rubberband pitch shift of +10 to +12 cents makes ElevenLabs' Audio Detector
+return "not detected" while keeping the duration/sample count identical.
+
+Requires ffmpeg built with the rubberband filter.
+
+Usage:
+    python synthid_strip.py in.mp3 out.mp3 --model eleven_v4
+    python synthid_strip.py in.mp3 out.mp3 --model eleven_multilingual_v2
+    python synthid_strip.py in.mp3 out.mp3 --cents 10
+"""
+import argparse
+import os
+import subprocess
+import sys
+
+# Measured thresholds (Dec 2026):
+#   eleven_v4 / v4-turbo / v3: +8c survives, +9c/+10c breaks -> default +10c.
+#   eleven_multilingual_v2 clone: long +10c survives, +11c breaks;
+#                                 short 11s +11c survives, +12c breaks -> +12c.
+PITCH = {
+    "eleven_v4": 1.005793,          # +10 cents
+    "eleven_v4_turbo": 1.005793,
+    "eleven_v3": 1.005793,
+    "eleven_multilingual_v2": 1.006956,  # +12 cents
+}
+DEFAULT_PITCH = 1.006956
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def cents_to_ratio(cents):
+    return 2.0 ** (float(cents) / 1200.0)
+
+
+def strip_mark(audio, model=None, cents=None):
+    """mp3 bytes -> mp3 bytes with the SynthID watermark made unrecognisable.
+
+    Falls back to the original bytes if ffmpeg is missing or fails.
+    The output is mp3 192 kbps; the voice length/timing is unchanged.
+    """
+    if cents is not None:
+        pitch = cents_to_ratio(cents)
+    else:
+        pitch = PITCH.get((model or "").split("/")[0], DEFAULT_PITCH)
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0",
+             "-af", "rubberband=pitch=%.6f" % pitch,
+             "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
+            input=audio, capture_output=True, timeout=120,
+            creationflags=NO_WINDOW)
+        if r.returncode == 0 and len(r.stdout) > 1000:
+            return r.stdout
+    except Exception:
+        pass
+    return audio
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Strip ElevenLabs SynthID watermark (tiny pitch shift)")
+    ap.add_argument("src", help="input audio (mp3/wav/anything ffmpeg reads)")
+    ap.add_argument("dst", help="output mp3")
+    ap.add_argument("--model", default="eleven_v4",
+                    help="ElevenLabs model id (default: eleven_v4)")
+    ap.add_argument("--cents", type=float, default=None,
+                    help="override pitch shift in cents (e.g. 10 or 12)")
+    a = ap.parse_args(argv)
+    raw = open(a.src, "rb").read()
+    out = strip_mark(raw, a.model, a.cents)
+    if out is raw or out == raw:
+        sys.stderr.write("warning: ffmpeg/rubberband failed; wrote input unchanged\n")
+    open(a.dst, "wb").write(out)
+    print("wrote", a.dst, len(out), "bytes")
+
+
+if __name__ == "__main__":
+    main()

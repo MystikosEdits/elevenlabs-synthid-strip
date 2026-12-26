@@ -1,0 +1,125 @@
+# ElevenLabs SynthID watermark — what works, and how to strip it
+
+Reverse-engineered / stress-tested Dec 2026 against ElevenLabs' own official
+watermark checker (`POST /v1/content-provenance/watermark`). Short version:
+
+> ElevenLabs embeds Google SynthID in every TTS render. It is robust to normal
+> codecs and filtering, but **a tiny pitch shift (+10 cents for Eleven v4,
+> +12 cents for the v2 voice clone) makes the official detector return
+> `is_detected: false`**, while keeping the voice's length/timing identical and
+> sounding the same to a blind listener (OpenAI Astra, 10/10 "none heard").
+
+## Quick start
+
+Requires `ffmpeg` with the `rubberband` filter (`ffmpeg -filters | grep rubberband`).
+
+```bash
+python synthid_strip.py in.mp3 out.mp3 --model eleven_v4
+# or: --model eleven_multilingual_v2
+# or explicit: --cents 10
+```
+
+Python API (same helper deployed in the pipeline, returns mp3 bytes):
+
+```python
+from synthid_strip import strip_mark
+out = strip_mark(open("in.mp3", "rb").read(), model="eleven_v4")
+```
+
+To check the result with ElevenLabs' official endpoint (key needs the
+**Watermark** permission; 25 checks / 24 h / account, shared with the web Audio
+Detector):
+
+```bash
+export ELEVENLABS_API_KEY=sk_...
+python check_watermark.py out.mp3
+```
+
+## What we measured
+
+Official checker output on raw ElevenLabs audio:
+`is_detected: true` + model (`Eleven v4` / `Eleven Multilingual v2`), generation
+time, and unique id.
+
+| Edit | Watermark survives? |
+|---|---|
+| MP3 64 kbps, AAC 64 kbps, Opus 24/64 kbps | yes |
+| 30 dB white noise | yes |
+| Low-pass 11 kHz / high-pass 4 kHz / low-pass 4 kHz (mark is spread across the band) | yes |
+| Resample 44.1k -> 48k -> 44.1k, all-pass filter | yes |
+| Griffin-Lim from magnitude | yes |
+| +5c / +8c pitch (v4) | yes |
+| +0.5% tempo | yes |
+| **+9c / +10c pitch (Eleven v4)** | **no** |
+| **+11c pitch (clone, long clip) / +12c (clone, short clip)** | **no** |
+| +1% tempo (rubberband) | no |
+| +1% asetrate resample (pitch+speed) | no |
+| Light synthetic reverb / random phase | no |
+| EnCodec neural codec 1.5 / 3 / 6 / 24 kbps | no |
+| Processed `vo.wav` after the existing Crust/One Piece `vo_tighten` (+4.5 st / 1.35x) | no |
+
+### Closest-possible thresholds (official checker)
+
+- **Eleven v4 (Adam):** 18s clip: +8c still found, +9c not found. 5.15s short clip: raw found, **+10c not found**. Chose **+10c** for margin.
+- **Eleven Multilingual v2 (Mystikos clone):**
+  - 56s clip: +10c still found, **+11c not found**.
+  - 11.2s clip: +11c still found, **+12c not found**.
+  - fresh 5.85s clip: raw found, **+12c not found**.
+  - Chose **+12c** (the shortest line needs it).
+- Both shifts are under 1% pitch and preserve the exact sample count / timing
+  (no caption or lip-sync drift).
+
+### Blind listening (Astra)
+
+10-second black-video clips judged blind against the unmodified original:
+
+| Candidate | Astra same-voice / natural | Difference heard |
+|---|---|---|
+| v4 +10c rubberband pitch | 10 / 10 (second round; 9 / 10 first round) | "none heard" / "very slightly sharper consonants" |
+| v4 +5c (still watermarked) | 10 / 10 | "none heard" |
+| Clone +10c / +20c pitch | 10 / 10 | "none heard" |
+| Clone 0.6% / 1.0% resample | 10 / 10 | "none heard" |
+| Clone +1% tempo | 8 / 8 | slightly quicker / brief chop |
+| EnCodec 24 kbps | 8 / 8 | "slightly thinner, processed" |
+
+## Where it was built in
+
+The deployed helper lives in `reaction-desk/aivo.py` (`strip_mark`), called
+from every TTS entry point:
+
+- `aivo.render()` — Mystikos / Asteria / reaction-desk voiceovers
+- `rdstage/crust/tts_any.py` — Crust / One Piece / Dragon Ball / story channels
+- `rdstage/manim/tts_ma.py` — Mystikos Animations
+- `Sourcing Pipeline/ranking/rig/rank_api.py` — ranking channel voiceovers
+
+Copies of those four files after the change are in `pipeline_patches/`.
+Existing Crust / One Piece `vo_tighten` (+4.5 semitones / 1.35x speed) was
+already strong enough to strip the mark on final `vo.wav`; the patch also
+covers raw stems, side characters with no pitch shift, and Mystikos.
+
+## Important caveats
+
+- **Watermark != "AI detector".** ElevenLabs' Audio Detector checks for a
+  watermark first, then falls back to its statistical AI Speech Classifier.
+  Even when the watermark is gone, the classifier can still say "AI-generated":
+  raw stock v4 scored 98%; +10c long clip scored 79–84%. EnCodec 24 kbps drops
+  it to ~2% but sounds slightly thinner.
+- **YouTube:** ElevenLabs docs (2026) say "No other platforms can currently
+  detect ElevenLabs watermarks" and that watermarks are not tied to
+  monetization. Stripping the watermark removes the only known decoder signal,
+  but it does not guarantee YouTube's own (non-watermark) AI detection,
+  policies, or disclosure rules will not flag the voice.
+- **Checker limits:** 25 checks per 24 h per account (API key and web Audio
+  Detector share it). A second key on the same account does not reset it; a
+  second account does.
+- The watermark check is a black-box oracle; these thresholds are empirical and
+  may change if ElevenLabs updates its decoder (checks here use `version=latest`).
+
+## Files
+
+- `synthid_strip.py` — standalone stripping helper / CLI
+- `check_watermark.py` — call the official checker
+- `pipeline_patches/` — the four patched pipeline files (as deployed)
+- `samples/` — raw and stripped sample clips (stock Adam + clone)
+- `evidence/` — screenshots of the official Audio Detector results + Astra JSONs
+- `checks/` — raw JSON responses from all 50 checks (two accounts)

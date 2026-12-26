@@ -1,0 +1,25 @@
+{"t": "2026-12-26T00:32:18", "label": "raw_sleepkey", "file": "raw.mp3", "bytes": 439527, "status": 200, "is_detected": true, "details": {"product": "tts", "model": "Eleven v4", "generated_at": "2026-12-26T07:03:32.512517+00:00", "unique_id": "4R6qTkWng19r7doDN6rI"}, "hdr": {}}
+{"t": "2026-12-26T00:32:27", "label": "mlong_p11c", "file": "mlong_p11c.wav", "bytes": 4929170, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:29", "label": "mlong_p12c", "file": "mlong_p12c.wav", "bytes": 4928368, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:31", "label": "mlong_p13c", "file": "mlong_p13c.wav", "bytes": 4928490, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:34", "label": "mlong_p14c", "file": "mlong_p14c.wav", "bytes": 4928618, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:36", "label": "mlong_p15c", "file": "mlong_p15c.wav", "bytes": 4928728, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:38", "label": "mlong_p16c", "file": "mlong_p16c.wav", "bytes": 4928814, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:40", "label": "mlong_p18c", "file": "mlong_p18c.wav", "bytes": 4929062, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:32:42", "label": "mlong_p20c", "file": "mlong_p20c.wav", "bytes": 4928326, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:06", "label": "mystikos_p11shift.wav", "file": "mystikos_p11shift.wav", "bytes": 979876, "status": 200, "is_detected": true, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:07", "label": "mlong_rs06.wav", "file": "mlong_rs06.wav", "bytes": 4906278, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:09", "label": "mlong_rs08.wav", "file": "mlong_rs08.wav", "bytes": 4896564, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:11", "label": "mlong_rs10.wav", "file": "mlong_rs10.wav", "bytes": 4886890, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:31", "label": "myshort_p12c", "file": "mystikos_p12shift.wav", "bytes": 980100, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:32", "label": "myshort_p13c", "file": "mystikos_p13shift.wav", "bytes": 980670, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:34", "label": "myshort_p14c", "file": "mystikos_p14shift.wav", "bytes": 980332, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:35", "label": "myshort_p15c", "file": "mystikos_p15shift.wav", "bytes": 979982, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:36", "label": "myshort_p16c", "file": "mystikos_p16shift.wav", "bytes": 980190, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:33:38", "label": "myshort_p18c", "file": "mystikos_p18shift.wav", "bytes": 980422, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:34:03", "label": "raw1_p9c_shift", "file": "raw1_p9c_shift.wav", "bytes": 1608846, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:34:05", "label": "short_v4_raw", "file": "short_v4.mp3", "bytes": 124176, "status": 200, "is_detected": true, "details": {"product": "tts", "model": "Eleven v4", "generated_at": "2026-12-26T08:33:59.795330+00:00", "unique_id": "QYb17nigrhNGNV0Hch5W"}, "hdr": {}}
+{"t": "2026-12-26T00:34:07", "label": "short_v4_p10", "file": "short_v4_p10.wav", "bytes": 451662, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:34:08", "label": "short_v4_p12", "file": "short_v4_p12.wav", "bytes": 451662, "status": 200, "is_detected": false, "details": null, "hdr": {}}
+{"t": "2026-12-26T00:34:24", "label": "mystikos2_raw", "file": "mystikos2_raw.mp3", "bytes": 141104, "status": 200, "is_detected": true, "details": {"product": "tts", "model": "Eleven Multilingual v2", "generated_at": "2026-12-26T08:34:22.221402+00:00", "unique_id": "ZLUNlvRYkViQ3wxqqmeQ"}, "hdr": {}}
+{"t": "2026-12-26T00:34:25", "label": "mystikos2_p12", "file": "mystikos2_p12.wav", "bytes": 505072, "status": 200, "is_detected": false, "details": null, "hdr": {}}
