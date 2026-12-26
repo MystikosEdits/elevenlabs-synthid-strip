@@ -12,6 +12,11 @@ Usage:
     python synthid_strip.py in.mp3 out.mp3 --model eleven_v4
     python synthid_strip.py in.mp3 out.mp3 --model eleven_multilingual_v2
     python synthid_strip.py in.mp3 out.mp3 --cents 10
+    python synthid_strip.py in.mp3 out.mp3 --no-encodec   # pitch only
+
+By default this does pitch + EnCodec 6 kbps: the lowest-detection version
+(official watermark not detected; AI Speech Classifier ~2% on both voices).
+EnCodec needs `pip install torch encodec` (CPU torch is fine).
 """
 import argparse
 import os
@@ -60,6 +65,46 @@ def strip_mark(audio, model=None, cents=None):
     return audio
 
 
+_ENCODEC = None
+
+
+def encodec6(audio):
+    """EnCodec 6 kbps round-trip (24 kHz mono) -> mp3 192k bytes.
+    Drops the ElevenLabs AI Speech Classifier to its ~2% floor. Falls back
+    to the input if torch / encodec is not installed."""
+    global _ENCODEC
+    try:
+        import numpy as np
+        import torch
+        from encodec import EncodecModel
+        dec = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "24000", "-ac", "1", "-f", "f32le", "pipe:1"],
+            input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
+        if dec.returncode != 0 or len(dec.stdout) < 4800:
+            return audio
+        x = np.frombuffer(dec.stdout, dtype=np.float32).copy()
+        if _ENCODEC is None:
+            m = EncodecModel.encodec_model_24khz()
+            m.set_target_bandwidth(6.0)
+            m.eval()
+            _ENCODEC = m
+        with torch.no_grad():
+            y = _ENCODEC.decode(_ENCODEC.encode(torch.from_numpy(x)[None, None, :]))[0, 0].numpy()
+        if len(y) < len(x):
+            y = np.pad(y, (0, len(x) - len(y)))
+        elif len(y) > len(x):
+            y = y[:len(x)]
+        enc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "24000", "-ac", "1", "-i", "pipe:0",
+             "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
+            input=y.astype(np.float32).tobytes(), capture_output=True, timeout=120, creationflags=NO_WINDOW)
+        if enc.returncode == 0 and len(enc.stdout) > 1000:
+            return enc.stdout
+    except Exception:
+        pass
+    return audio
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Strip ElevenLabs SynthID watermark (tiny pitch shift)")
     ap.add_argument("src", help="input audio (mp3/wav/anything ffmpeg reads)")
@@ -68,9 +113,13 @@ def main(argv=None):
                     help="ElevenLabs model id (default: eleven_v4)")
     ap.add_argument("--cents", type=float, default=None,
                     help="override pitch shift in cents (e.g. 10 or 12)")
+    ap.add_argument("--no-encodec", action="store_true",
+                    help="pitch shift only (skip the EnCodec 6 kbps stage)")
     a = ap.parse_args(argv)
     raw = open(a.src, "rb").read()
     out = strip_mark(raw, a.model, a.cents)
+    if not a.no_encodec:
+        out = encodec6(out)
     if out is raw or out == raw:
         sys.stderr.write("warning: ffmpeg/rubberband failed; wrote input unchanged\n")
     open(a.dst, "wb").write(out)

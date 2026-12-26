@@ -8,6 +8,9 @@ watermark checker (`POST /v1/content-provenance/watermark`). Short version:
 > +12 cents for the v2 voice clone) makes the official detector return
 > `is_detected: false`**, while keeping the voice's length/timing identical and
 > sounding the same to a blind listener (OpenAI Astra, 10/10 "none heard").
+> **Final lowest-detection recipe: pitch shift + EnCodec 6 kbps** — keeps the
+> watermark unreadable and drops ElevenLabs' AI Speech Classifier to `0.0200`
+> (2%, its floor) on both voices.
 
 ## Quick start
 
@@ -55,7 +58,8 @@ time, and unique id.
 | +1% tempo (rubberband) | no |
 | +1% asetrate resample (pitch+speed) | no |
 | Light synthetic reverb / random phase | no |
-| EnCodec neural codec 1.5 / 3 / 6 / 24 kbps | no |
+| EnCodec neural codec 1.5 / 3 / 6 / 12 / 24 kbps | no |
+| DAC 8 kbps | no |
 | Processed `vo.wav` after the existing Crust/One Piece `vo_tighten` (+4.5 st / 1.35x) | no |
 
 ### Closest-possible thresholds (official checker)
@@ -81,6 +85,42 @@ time, and unique id.
 | Clone 0.6% / 1.0% resample | 10 / 10 | "none heard" |
 | Clone +1% tempo | 8 / 8 | slightly quicker / brief chop |
 | EnCodec 24 kbps | 8 / 8 | "slightly thinner, processed" |
+
+## Lowest detection odds (final)
+
+AI Speech Classifier probability on the **pitched** clips (`xi-api-key` header;
+the endpoint is rate-limited without a key):
+
+| Codec after pitch | Adam v4 | Mystikos clone v2 |
+|---|---|---|
+| none (pitch only) | 0.978 | 0.980 |
+| Opus 8 / 12 / 16 / 24 kbps | high (0.80-0.98) | high (0.80-0.98) |
+| MP3 16 / 24 / 32 kbps | 0.980 | 0.980 |
+| AAC 24 / 32 kbps | — | 0.93 / 0.97 |
+| EnCodec 1.5 kbps | 0.020 | 0.114 |
+| EnCodec 3 kbps | 0.021 | 0.431 |
+| **EnCodec 6 kbps** | **0.020** | **0.020** |
+| EnCodec 12 kbps | 0.020 | 0.700 |
+| EnCodec 24 kbps | ~0.05-0.24 | 0.866 |
+| DAC 8 kbps | — | 0.980 |
+
+**EnCodec 6 kbps is the sweet spot** for both voices: classifier 0.0200, which
+looks like the model's floor (nothing tested went below it). So the deployed
+helper is **pitch (+10c v4 / +12c clone) + EnCodec 6 kbps**; the audio is
+slightly thinner, but the original vs EnCodec version passed a "can't hear a
+difference" check on the Mac comparison.
+
+## Weekly watcher
+
+`watcher/watch.py` runs on the rig every **Monday 10:00** (Windows task
+`SynthIDWatch`). It generates (or falls back to stored) raw canaries for Adam
+and the Mystikos clone, strips them with the deployed `aivo.strip_mark`, then
+checks the official watermark endpoint (raw must be detected, stripped must be
+`false`) and the AI Speech Classifier (must be <= 0.10). On failure it sends a
+Helm bell (`bad`) and an ntfy push; on success a Helm bell (`good`). It logs to
+`C:\Users\Grant\rdstage\synthid_watch\state.jsonl` on the rig. Uses the
+sleep-desk key (with Watermark permission) for the watermark endpoint and the
+main key for generation/classifier; keys are not in this repo.
 
 ## Where it was built in
 
@@ -117,7 +157,8 @@ covers raw stems, side characters with no pitch shift, and Mystikos.
 
 ## Files
 
-- `synthid_strip.py` — standalone stripping helper / CLI
+- `synthid_strip.py` — standalone stripping helper / CLI (pitch + EnCodec 6 kbps; `--no-encodec` for pitch only)
+- `watcher/watch.py` — weekly rig watcher (see above)
 - `check_watermark.py` — call the official checker
 - `pipeline_patches/` — the four patched pipeline files (as deployed)
 - `samples/` — raw and stripped sample clips (stock Adam + clone)

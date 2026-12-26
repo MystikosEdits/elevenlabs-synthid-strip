@@ -55,25 +55,71 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # keeping the voice's length and timing identical (same sample count).
 # Thresholds measured Dec 25 2026: eleven_v4 needs +10 cents (8c still detected);
 # eleven_multilingual_v2 (Mystikos clone) needs 12 cents (11c still detected on an 11s clip).
+# Then EnCodec 6 kbps drops the AI Speech Classifier to ~2% (measured 0.0200 on both voices).
 SYNTHID_PITCH = {"eleven_v4": 1.005793, "eleven_v4_turbo": 1.005793, "eleven_v3": 1.005793,
                  "eleven_multilingual_v2": 1.006956}
 SYNTHID_PITCH_DEFAULT = 1.006956
+_ENCODEC = None
+_ENCODEC_LOCK = threading.Lock()
+
+
+def _encodec6(audio):
+    """EnCodec 6 kbps round-trip (24k mono), returned as mp3 192k bytes.
+    Drops ElevenLabs' AI Speech Classifier to its ~2% floor and makes the
+    SynthID watermark unreadable. Falls back to the input if torch/encodec
+    is missing or anything fails."""
+    global _ENCODEC
+    try:
+        import numpy as np
+        import torch
+        from encodec import EncodecModel
+        dec = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "24000", "-ac", "1",
+             "-f", "f32le", "pipe:1"],
+            input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
+        if dec.returncode != 0 or len(dec.stdout) < 4800:
+            return audio
+        x = np.frombuffer(dec.stdout, dtype=np.float32).copy()
+        with _ENCODEC_LOCK:
+            if _ENCODEC is None:
+                m = EncodecModel.encodec_model_24khz()
+                m.set_target_bandwidth(6.0)
+                m.eval()
+                _ENCODEC = m
+            with torch.no_grad():
+                y = _ENCODEC.decode(_ENCODEC.encode(torch.from_numpy(x)[None, None, :]))[0, 0].numpy()
+        if len(y) < len(x):
+            y = np.pad(y, (0, len(x) - len(y)))
+        elif len(y) > len(x):
+            y = y[:len(x)]
+        enc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "24000", "-ac", "1", "-i", "pipe:0",
+             "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
+            input=y.astype(np.float32).tobytes(), capture_output=True, timeout=120,
+            creationflags=NO_WINDOW)
+        if enc.returncode == 0 and len(enc.stdout) > 1000:
+            return enc.stdout
+    except Exception:
+        pass
+    return audio
 
 
 def strip_mark(audio, model=None):
     """mp3 bytes -> mp3 bytes with the SynthID watermark made unrecognisable.
-    Falls back to the original bytes if ffmpeg is missing or fails."""
+    Pitch shift (+10c v4 / +12c clone, same length/timing) + EnCodec 6 kbps.
+    Falls back to the original bytes if ffmpeg / torch fails."""
     p = SYNTHID_PITCH.get((model or "").split("/")[0], SYNTHID_PITCH_DEFAULT)
+    out = audio
     try:
         r = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", "pipe:0", "-af", "rubberband=pitch=%.6f" % p,
              "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
             input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
         if r.returncode == 0 and len(r.stdout) > 1000:
-            return r.stdout
+            out = r.stdout
     except Exception:
         pass
-    return audio
+    return _encodec6(out)
 
 
 # ---- Claude ---------------------------------------------------------------
