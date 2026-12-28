@@ -88,6 +88,19 @@ time, and unique id.
 | Clone +1% tempo | 8 / 8 | slightly quicker / brief chop |
 | EnCodec 24 kbps | 8 / 8 | "slightly thinner, processed" |
 
+## Every ElevenLabs sound, not just voices (Dec 28 2026)
+
+- **Sound effects and music are watermarked too** (`product: "Sound Effects"` /
+  `"Music"` from the watermark endpoint). On both, a pitch shift of **+10 cents
+  alone** makes the watermark unreadable (`is_detected: false`) and keeps the
+  duration and full quality, so non-voice audio gets pitch-only
+  (`synthid-re/strip_audio.py --mode pitch`).
+- **Every voice, including Grant's own v2 clone**, now goes through
+  `strip_mark` (pitch + series EnCodec 48 kHz @ 24 kbps; clone: +12c, classifier
+  0.0200, watermark false). The clone used to skip it; that exemption is gone.
+- Generators (Minecraft / Jujutsu / Marvel SFX, One Piece foley, music_gen) and
+  the existing SFX/music libraries were stripped retroactively.
+
 ## Lowest detection odds (final, Dec 28 2026)
 
 AI Speech Classifier probability on the **pitched** clips (`xi-api-key` header;
