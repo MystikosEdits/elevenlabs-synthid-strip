@@ -55,7 +55,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # keeping the voice's length and timing identical (same sample count).
 # Thresholds measured Dec 25 2026: eleven_v4 needs +10 cents (8c still detected);
 # eleven_multilingual_v2 (Mystikos clone) needs 12 cents (11c still detected on an 11s clip).
-# Then EnCodec 6 kbps drops the AI Speech Classifier to ~2% (measured 0.0200 on both voices).
+# Then EnCodec drops the AI Speech Classifier to ~2% (measured 0.0200 on both voices).
+# Dec 28 2026: EnCodec 48 kHz model @ 24 kbps (full band, 0.0200 both voices) replaces 24 kHz / 6 kbps.
 SYNTHID_PITCH = {"eleven_v4": 1.005793, "eleven_v4_turbo": 1.005793, "eleven_v3": 1.005793,
                  "eleven_multilingual_v2": 1.006956}
 SYNTHID_PITCH_DEFAULT = 1.006956
@@ -63,37 +64,40 @@ _ENCODEC = None
 _ENCODEC_LOCK = threading.Lock()
 
 
-def _encodec6(audio):
-    """EnCodec 6 kbps round-trip (24k mono), returned as mp3 192k bytes.
+def _encodec48(audio):
+    """EnCodec 48 kHz model @ 24 kbps round-trip (mono), returned as mp3 192k bytes.
     Drops ElevenLabs' AI Speech Classifier to its ~2% floor and makes the
-    SynthID watermark unreadable. Falls back to the input if torch/encodec
-    is missing or anything fails."""
+    SynthID watermark unreadable, and keeps the full 0-24 kHz band. (Dec 28 2026:
+    replaces the 24 kHz / 6 kbps setting, which cut everything above 12 kHz.)
+    Falls back to the input if torch/encodec is missing or anything fails."""
     global _ENCODEC
     try:
         import numpy as np
         import torch
         from encodec import EncodecModel
         dec = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "24000", "-ac", "1",
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "48000", "-ac", "1",
              "-f", "f32le", "pipe:1"],
             input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
-        if dec.returncode != 0 or len(dec.stdout) < 4800:
+        if dec.returncode != 0 or len(dec.stdout) < 9600:
             return audio
         x = np.frombuffer(dec.stdout, dtype=np.float32).copy()
         with _ENCODEC_LOCK:
             if _ENCODEC is None:
-                m = EncodecModel.encodec_model_24khz()
-                m.set_target_bandwidth(6.0)
+                m = EncodecModel.encodec_model_48khz()
+                m.set_target_bandwidth(24.0)
                 m.eval()
                 _ENCODEC = m
             with torch.no_grad():
-                y = _ENCODEC.decode(_ENCODEC.encode(torch.from_numpy(x)[None, None, :]))[0, 0].numpy()
+                xt = torch.from_numpy(x)[None, None, :].repeat(1, 2, 1)
+                y = _ENCODEC.decode(_ENCODEC.encode(xt))[0]
+            y = y.mean(dim=0).numpy()
         if len(y) < len(x):
             y = np.pad(y, (0, len(x) - len(y)))
         elif len(y) > len(x):
             y = y[:len(x)]
         enc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "24000", "-ac", "1", "-i", "pipe:0",
+            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0",
              "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
             input=y.astype(np.float32).tobytes(), capture_output=True, timeout=120,
             creationflags=NO_WINDOW)
@@ -106,7 +110,7 @@ def _encodec6(audio):
 
 def strip_mark(audio, model=None):
     """mp3 bytes -> mp3 bytes with the SynthID watermark made unrecognisable.
-    Pitch shift (+10c v4 / +12c clone, same length/timing) + EnCodec 6 kbps.
+    Pitch shift (+10c v4 / +12c clone, same length/timing) + EnCodec 48 kHz @ 24 kbps.
     Falls back to the original bytes if ffmpeg / torch fails."""
     p = SYNTHID_PITCH.get((model or "").split("/")[0], SYNTHID_PITCH_DEFAULT)
     out = audio
@@ -119,7 +123,7 @@ def strip_mark(audio, model=None):
             out = r.stdout
     except Exception:
         pass
-    return _encodec6(out)
+    return _encodec48(out)
 
 
 # ---- Claude ---------------------------------------------------------------
@@ -164,6 +168,10 @@ EL_API = "https://api.elevenlabs.io"
 # eleven_v4 since 2026-10-05: Grant picked Asteria's voice (Hope) from v4
 # renders, and v4 keeps the v3 tags while adding a few of its own.
 EL_MODEL = "eleven_v4"
+# GRANTV2_1228 (Grant Dec 27: "we agreed only the v2 one because it actually sounds like me. never use
+# the bad one again", Dec 28: "just use the v2 version only i said"): his own voice is ALWAYS the
+# professional clone on multilingual v2, straight from ElevenLabs - no strip_mark, no v4, not the old clone.
+GRANT_VOICE, GRANT_MODEL, GRANT_OLD_VOICE = "LkTNr6cHi4rYcZLd4z6O", "eleven_multilingual_v2", "m48UYOU87jFVb8uxFbwQ"
 # 128 kbps mp3 is the best format the Free and Starter plans may ask for
 # (192 needs Creator, PCM needs Pro); it becomes a 48k WAV take on Use.
 EL_FORMAT = "mp3_44100_128"
@@ -497,6 +505,10 @@ def render(text, voice_id, stability=DEFAULT_STABILITY, seed=None, model=None, v
         raise ProviderError("no voice chosen for this channel", 400, "no_voice")
     seed = int(seed if seed is not None else random.randint(0, 2 ** 31 - 1))
     model = model or EL_MODEL
+    if voice_id == GRANT_OLD_VOICE:
+        raise ProviderError("this is Grant's old clone, use his professional clone (v2)", 400, "wrong_voice")
+    if voice_id == GRANT_VOICE:
+        model = GRANT_MODEL
     if not model.startswith(("eleven_v3", "eleven_v4")):
         text = re.sub(r"\s{2,}", " ", re.sub(r"\[[^\]]*\]", " ", text)).strip()   # tags are v3/v4 only
     body = {"text": text, "model_id": model, "seed": seed,
@@ -513,7 +525,8 @@ def render(text, voice_id, stability=DEFAULT_STABILITY, seed=None, model=None, v
                              body, timeout=90, raw=True)
             if len(audio) < 1000:
                 raise ProviderError("ElevenLabs sent back no audio", 502, "empty_audio")
-            audio = strip_mark(audio, model)
+            if voice_id != GRANT_VOICE:
+                audio = strip_mark(audio, model)
             h = {k.lower(): v for k, v in hdr.items()}
             chars = int(h.get("character-cost") or h.get("x-character-count") or len(text))
             return audio, {"seed": seed, "chars": chars,

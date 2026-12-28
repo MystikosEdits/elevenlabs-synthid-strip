@@ -8,9 +8,11 @@ watermark checker (`POST /v1/content-provenance/watermark`). Short version:
 > +12 cents for the v2 voice clone) makes the official detector return
 > `is_detected: false`**, while keeping the voice's length/timing identical and
 > sounding the same to a blind listener (OpenAI Astra, 10/10 "none heard").
-> **Final lowest-detection recipe: pitch shift + EnCodec 6 kbps** — keeps the
+> **Final recipe: pitch shift + EnCodec 48 kHz model @ 24 kbps** — keeps the
 > watermark unreadable and drops ElevenLabs' AI Speech Classifier to `0.0200`
-> (2%, its floor) on both voices.
+> (2%, its floor) on both voices, with the full 0–24 kHz band kept. (The first
+> version used the 24 kHz model @ 6 kbps: same score, but it cut everything
+> above 12 kHz and sounded thin/choppy — replaced Dec 28 2026.)
 
 ## Quick start
 
@@ -86,10 +88,13 @@ time, and unique id.
 | Clone +1% tempo | 8 / 8 | slightly quicker / brief chop |
 | EnCodec 24 kbps | 8 / 8 | "slightly thinner, processed" |
 
-## Lowest detection odds (final)
+## Lowest detection odds (final, Dec 28 2026)
 
 AI Speech Classifier probability on the **pitched** clips (`xi-api-key` header;
-the endpoint is rate-limited without a key):
+the endpoint is rate-limited without a key; omitting the key still works when
+the keyed bucket is 429):
+
+**24 kHz model (Dec 26 recipe, 12 kHz top end):**
 
 | Codec after pitch | Adam v4 | Mystikos clone v2 |
 |---|---|---|
@@ -99,16 +104,38 @@ the endpoint is rate-limited without a key):
 | AAC 24 / 32 kbps | — | 0.93 / 0.97 |
 | EnCodec 1.5 kbps | 0.020 | 0.114 |
 | EnCodec 3 kbps | 0.021 | 0.431 |
-| **EnCodec 6 kbps** | **0.020** | **0.020** |
+| EnCodec 6 kbps | 0.020 | 0.020 |
 | EnCodec 12 kbps | 0.020 | 0.700 |
-| EnCodec 24 kbps | ~0.05-0.24 | 0.866 |
+| EnCodec 24 kbps | 0.05-0.24 | 0.866 |
 | DAC 8 kbps | — | 0.980 |
 
-**EnCodec 6 kbps is the sweet spot** for both voices: classifier 0.0200, which
-looks like the model's floor (nothing tested went below it). So the deployed
-helper is **pitch (+10c v4 / +12c clone) + EnCodec 6 kbps**; the audio is
-slightly thinner, but the original vs EnCodec version passed a "can't hear a
-difference" check on the Mac comparison.
+**48 kHz model (Dec 28 recipe, full 0–24 kHz band — deployed):**
+
+| Codec after pitch (48 kHz model) | Adam v4 | Mystikos clone v2 |
+|---|---|---|
+| 6 kbps | 0.020 | — |
+| 12 kbps | 0.020 | 0.020 |
+| 24 kbps | 0.020 | 0.020 |
+
+- **Why 48 kHz @ 24 kbps:** 4x the bitrate and full bandwidth (>12 kHz now
+  0 dB vs reference instead of −20 dB; spectral error 7.1-7.4 dB vs 9.2-11.7;
+  waveform correlation 0.97 vs 0.88-0.92). Blind listen (Astra, 10.5 s clips):
+  clone 10/10 "none heard", Adam 8/8 (slightly thinner / faint ringing; the old
+  6 kbps Adam also rated 8/8).
+- **Alternatives tested:** 48 kHz model @ 3/6 kbps — Adam 0.020 but worse
+  listening. "Hybrid" = 24 kHz 6 kbps low band + original clean high band above
+  11 kHz — Adam 10/10 and classifier 0.055, but clone 9/9 and classifier 0.127
+  (over the 0.10 line). Reversed order (codec then pitch) gave the same scores.
+  Clone is the sensitive voice: with the 24 kHz model it needs exactly 6 kbps
+  (12 kbps jumps to 0.70).
+- **Watermark:** still `is_detected: false` on the 48 kHz 24 kbps outputs for
+  both voices (18 s and 11 s clips; short 5 s clips too).
+- **Deployed:** `reaction-desk/aivo.py` `_encodec6` → `_encodec48( )`, 48 kHz
+  model @ 24 kbps (mono duplicated to the stereo model, 48 kHz in/out, mp3
+  192 kbps). Checkpoint `encodec_48khz-7e698e3e.th` (~73 MB) goes in the same
+  torch cache as the 24 kHz one. Rig timing: Adam 18 s line 2.2–2.8 s after
+  model load (first call ~8 s); backup `aivo.py.pre_encodec48_1228`.
+- The weekly watcher calls `aivo.strip_mark`, so it checks this recipe.
 
 ## Weekly watcher
 
@@ -142,8 +169,8 @@ covers raw stems, side characters with no pitch shift, and Mystikos.
 - **Watermark != "AI detector".** ElevenLabs' Audio Detector checks for a
   watermark first, then falls back to its statistical AI Speech Classifier.
   Even when the watermark is gone, the classifier can still say "AI-generated":
-  raw stock v4 scored 98%; +10c long clip scored 79–84%. EnCodec 24 kbps drops
-  it to ~2% but sounds slightly thinner.
+  raw stock v4 scored 98%; +10c long clip scored 79–84%. EnCodec (48 kHz model
+  @ 24 kbps) drops it to 2% and keeps the full band.
 - **YouTube:** ElevenLabs docs (2026) say "No other platforms can currently
   detect ElevenLabs watermarks" and that watermarks are not tied to
   monetization. Stripping the watermark removes the only known decoder signal,
@@ -157,7 +184,7 @@ covers raw stems, side characters with no pitch shift, and Mystikos.
 
 ## Files
 
-- `synthid_strip.py` — standalone stripping helper / CLI (pitch + EnCodec 6 kbps; `--no-encodec` for pitch only)
+- `synthid_strip.py` — standalone stripping helper / CLI (pitch + EnCodec 48 kHz @ 24 kbps; `--no-encodec` for pitch only)
 - `watcher/watch.py` — weekly rig watcher (see above)
 - `check_watermark.py` — call the official checker
 - `pipeline_patches/` — the four patched pipeline files (as deployed)
