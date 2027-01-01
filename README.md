@@ -8,11 +8,13 @@ watermark checker (`POST /v1/content-provenance/watermark`). Short version:
 > +12 cents for the v2 voice clone) makes the official detector return
 > `is_detected: false`**, while keeping the voice's length/timing identical and
 > sounding the same to a blind listener (OpenAI Astra, 10/10 "none heard").
-> **Final recipe: pitch shift + EnCodec 48 kHz model @ 24 kbps** — keeps the
-> watermark unreadable and drops ElevenLabs' AI Speech Classifier to `0.0200`
-> (2%, its floor) on both voices, with the full 0–24 kHz band kept. (The first
-> version used the 24 kHz model @ 6 kbps: same score, but it cut everything
-> above 12 kHz and sounded thin/choppy — replaced Dec 28 2026.)
+> **Final recipe (Dec 31 2026): pitch shift + hybrid EnCodec 48 kHz @ 24 kbps**
+> — EnCodec only below 3 kHz, the original pitched band above 3 kHz. Keeps the
+> watermark unreadable and ElevenLabs' AI Speech Classifier at `0.0200` (2%,
+> its floor) on both voices, while staying close to the 128 kbps source (full
+> band kept, high frequencies ~0 dB vs reference). (Dec 28 used full-band
+> EnCodec 48 kHz @ 24 kbps: same score but lost fine detail and top end;
+> Dec 26 used the 24 kHz model @ 6 kbps, which cut everything above 12 kHz.)
 
 ## Quick start
 
@@ -150,6 +152,45 @@ the keyed bucket is 429):
   model load (first call ~8 s); backup `aivo.py.pre_encodec48_1228`.
 - The weekly watcher calls `aivo.strip_mark`, so it checks this recipe.
 
+## Dec 31 2026 — hybrid strip: quality close to the original
+
+Full-band EnCodec 48 kHz @ 24 kbps (the Dec 28 recipe) still threw away fine
+detail: per-bin spectral error 7.4 dB (Adam) / 6.8 dB (clone), waveform
+correlation 0.967 / 0.977, band levels −0.8 to −2.1 dB above 9 kHz. The fixed
+24 kbps token rate was the ceiling.
+
+**Fix:** keep EnCodec only where it is needed to fool the classifier and put
+the original pitched audio back everywhere else. EnCodec 48 kHz @ 24 kbps runs
+on the pitched 48 kHz PCM, then the output is blended with the original input
+with a cosine crossfade at **3000 Hz** (2550–3450 Hz): EnCodec below, original
+above.
+
+- **Classifier split sweep (wav, long clips):** Adam 0.0200 at every split
+  ≥ 700 Hz (500 Hz 0.060; 300/200 Hz 0.57). Clone 0.033 at 1000 Hz, 0.0244 at
+  1500, 0.0218 at 2000, **0.0200 at 2500 Hz and above** (700 Hz 0.56, 500 Hz
+  0.89, 300/200 Hz 0.98). **3000 Hz chosen** for margin on both voices.
+- **Low-band residual doesn't work:** mixing 25 % of the original low band back
+  in at 1500 Hz sent the clone to 0.631 (40 % → 0.976). Keep the low band pure
+  EnCodec.
+- **EnCodec framing matters to the clone classifier:** running EnCodec on the
+  clean pitched PCM directly (no intermediate mp3) changes the token framing;
+  the clone then scored 0.16–0.48 at splits 1.5–4 kHz. Padding the PCM with the
+  old mp3 encoder delays (**1105 zeros lead + 1152 tail at 44.1 kHz**, i.e.
+  1203 + 1254 zeros at 48 kHz) before EnCodec restores the floor. Deployed
+  pipeline does rubberband → 48 kHz PCM → pad → EnCodec → hybrid blend →
+  mp3 192 kbps (no intermediate mp3).
+- **Result (deployed, mp3 192 kbps output):** official watermark
+  `is_detected: false` on Adam + clone, long (18 s / 11 s) and short (5 s)
+  clips. AI Speech Classifier **0.0200** on Adam long and **0.0200** on clone
+  long. Band levels vs the clean pitched reference: within −0.1 to −0.6 dB
+  below 3 kHz (EnCodec range), ~0 dB above 3.2 kHz (was −0.8 to −2.1 dB);
+  waveform correlation 0.980 / 0.986 (was 0.967 / 0.977).
+- **Deployed:** rig `reaction-desk/aivo.py` (backup `aivo.py.pre_hybrid3k_1231`),
+  desk restarted `safe_restart.py --max 5` → "restarted in 4.7 s, stale: none".
+  `synthid-re/strip_voice_wav.py` uses the same hybrid (pads for EnCodec, crops
+  back to the original sample count). Weekly watcher calls `aivo.strip_mark`,
+  so it checks this recipe automatically.
+
 ## Weekly watcher
 
 `watcher/watch.py` runs on the rig every **Monday 10:00** (Windows task
@@ -197,7 +238,7 @@ covers raw stems, side characters with no pitch shift, and Mystikos.
 
 ## Files
 
-- `synthid_strip.py` — standalone stripping helper / CLI (pitch + EnCodec 48 kHz @ 24 kbps; `--no-encodec` for pitch only)
+- `synthid_strip.py` — standalone stripping helper / CLI (pitch + hybrid EnCodec 48 kHz @ 24 kbps below 3 kHz; `--no-encodec` for pitch only)
 - `watcher/watch.py` — weekly rig watcher (see above)
 - `check_watermark.py` — call the official checker
 - `pipeline_patches/` — the four patched pipeline files (as deployed)

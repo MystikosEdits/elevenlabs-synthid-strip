@@ -57,31 +57,68 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # eleven_multilingual_v2 (Mystikos clone) needs 12 cents (11c still detected on an 11s clip).
 # Then EnCodec drops the AI Speech Classifier to ~2% (measured 0.0200 on both voices).
 # Dec 28 2026: EnCodec 48 kHz model @ 24 kbps (full band, 0.0200 both voices) replaces 24 kHz / 6 kbps.
+# Dec 31 2026: HYBRID strip - EnCodec only below 3 kHz, original pitched band above.
+# Full-band EnCodec lost fine detail and top end (bands >9 kHz -1.0 to -2.1 dB).
+# The hybrid restores the original >3 kHz band (bands ~0 dB there) and keeps the
+# classifier at its 0.0200 floor on both voices. Rubberband now outputs 48 kHz PCM
+# straight into EnCodec (no intermediate mp3). The 1105+1152-sample zero pad at
+# 44.1 kHz matches the old intermediate mp3 encoder delay; without it EnCodec
+# tokenises a different framing and the clone classifier jumps to 0.45.
 SYNTHID_PITCH = {"eleven_v4": 1.005793, "eleven_v4_turbo": 1.005793, "eleven_v3": 1.005793,
                  "eleven_multilingual_v2": 1.006956}
 SYNTHID_PITCH_DEFAULT = 1.006956
+ENCODEC48_HYBRID_SPLIT = 3000.0   # Hz crossover: below = EnCodec, above = original
+ENCODEC48_HYBRID_WIDTH = 0.30     # cosine crossfade band, fraction of the split
+ENCODEC48_PAD_LEAD = 1203         # 1105 samples @ 44.1 kHz -> 48 kHz
+ENCODEC48_PAD_TAIL = 1254         # 1152 samples @ 44.1 kHz -> 48 kHz
 _ENCODEC = None
 _ENCODEC_LOCK = threading.Lock()
 
 
-def _encodec48(audio):
-    """EnCodec 48 kHz model @ 24 kbps round-trip (mono), returned as mp3 192k bytes.
-    Drops ElevenLabs' AI Speech Classifier to its ~2% floor and makes the
-    SynthID watermark unreadable, and keeps the full 0-24 kHz band. (Dec 28 2026:
-    replaces the 24 kHz / 6 kbps setting, which cut everything above 12 kHz.)
-    Falls back to the input if torch/encodec is missing or anything fails."""
+def _mp3_192(x):
+    """48 kHz mono f32 PCM -> mp3 192k bytes (or None)."""
+    try:
+        enc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0",
+             "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
+            input=x.astype("<f4").tobytes(), capture_output=True, timeout=120,
+            creationflags=NO_WINDOW)
+        if enc.returncode == 0 and len(enc.stdout) > 1000:
+            return enc.stdout
+    except Exception:
+        pass
+    return None
+
+
+def _pitch_pcm(audio, p):
+    """mp3 bytes -> pitched 48 kHz mono f32 PCM (rubberband, same timing, padded
+    with the old mp3 lead/tail silence); None on error."""
+    try:
+        import numpy as np
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-af", "rubberband=pitch=%.6f" % p,
+             "-ar", "48000", "-ac", "1", "-f", "f32le", "pipe:1"],
+            input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
+        if r.returncode == 0 and len(r.stdout) >= 9600:
+            x = np.frombuffer(r.stdout, dtype=np.float32).copy()
+            return np.concatenate([np.zeros(ENCODEC48_PAD_LEAD, dtype=np.float32), x,
+                                   np.zeros(ENCODEC48_PAD_TAIL, dtype=np.float32)])
+    except Exception:
+        pass
+    return None
+
+
+def _encodec48(x):
+    """Padded 48 kHz mono f32 PCM -> hybrid strip -> mp3 192k bytes (None on error).
+    EnCodec 48 kHz model @ 24 kbps only below ENCODEC48_HYBRID_SPLIT; the original
+    pitched band is restored above it. Drops ElevenLabs' AI Speech Classifier to
+    its ~2% floor and makes the SynthID watermark unreadable, while staying close
+    to the original sound."""
     global _ENCODEC
     try:
         import numpy as np
         import torch
         from encodec import EncodecModel
-        dec = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ar", "48000", "-ac", "1",
-             "-f", "f32le", "pipe:1"],
-            input=audio, capture_output=True, timeout=120, creationflags=NO_WINDOW)
-        if dec.returncode != 0 or len(dec.stdout) < 9600:
-            return audio
-        x = np.frombuffer(dec.stdout, dtype=np.float32).copy()
         with _ENCODEC_LOCK:
             if _ENCODEC is None:
                 m = EncodecModel.encodec_model_48khz()
@@ -96,23 +133,36 @@ def _encodec48(audio):
             y = np.pad(y, (0, len(x) - len(y)))
         elif len(y) > len(x):
             y = y[:len(x)]
-        enc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0",
-             "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
-            input=y.astype(np.float32).tobytes(), capture_output=True, timeout=120,
-            creationflags=NO_WINDOW)
-        if enc.returncode == 0 and len(enc.stdout) > 1000:
-            return enc.stdout
+        # Hybrid (Dec 31 2026): EnCodec below the crossover, original above it.
+        n = len(x)
+        freqs = np.fft.rfftfreq(n, 1.0 / 48000.0)
+        lo = ENCODEC48_HYBRID_SPLIT * (1.0 - ENCODEC48_HYBRID_WIDTH / 2.0)
+        hi = ENCODEC48_HYBRID_SPLIT * (1.0 + ENCODEC48_HYBRID_WIDTH / 2.0)
+        w = np.clip((freqs - lo) / (hi - lo), 0.0, 1.0)
+        w = (0.5 - 0.5 * np.cos(np.pi * w)).astype(np.float32)
+        y = np.fft.irfft(np.fft.rfft(y) * (1.0 - w) + np.fft.rfft(x) * w, n=n).astype(np.float32)
+        return _mp3_192(y)
     except Exception:
-        pass
-    return audio
+        return None
 
 
 def strip_mark(audio, model=None):
     """mp3 bytes -> mp3 bytes with the SynthID watermark made unrecognisable.
-    Pitch shift (+10c v4 / +12c clone, same length/timing) + EnCodec 48 kHz @ 24 kbps.
+    Pitch shift (+10c v4 / +12c clone, same length/timing) + hybrid 48 kHz strip
+    (EnCodec below 3 kHz, original above; full band kept).
     Falls back to the original bytes if ffmpeg / torch fails."""
     p = SYNTHID_PITCH.get((model or "").split("/")[0], SYNTHID_PITCH_DEFAULT)
+    try:
+        x = _pitch_pcm(audio, p)
+        if x is not None:
+            enc = _encodec48(x)
+            if enc is not None:
+                return enc
+            mp3 = _mp3_192(x)
+            if mp3 is not None:
+                return mp3
+    except Exception:
+        pass
     out = audio
     try:
         r = subprocess.run(
@@ -123,7 +173,7 @@ def strip_mark(audio, model=None):
             out = r.stdout
     except Exception:
         pass
-    return _encodec48(out)
+    return out
 
 
 # ---- Claude ---------------------------------------------------------------
@@ -170,7 +220,7 @@ EL_API = "https://api.elevenlabs.io"
 EL_MODEL = "eleven_v4"
 # GRANTV2_1228 (Grant Dec 27: "we agreed only the v2 one because it actually sounds like me. never use
 # the bad one again", Dec 28: "just use the v2 version only i said"): his own voice is ALWAYS the
-# professional clone on multilingual v2, straight from ElevenLabs - no strip_mark, no v4, not the old clone.
+# professional clone on multilingual v2 (v4 tags stripped; never the old clone). Dec 28: it gets strip_mark like every voice.
 GRANT_VOICE, GRANT_MODEL, GRANT_OLD_VOICE = "LkTNr6cHi4rYcZLd4z6O", "eleven_multilingual_v2", "m48UYOU87jFVb8uxFbwQ"
 # 128 kbps mp3 is the best format the Free and Starter plans may ask for
 # (192 needs Creator, PCM needs Pro); it becomes a 48k WAV take on Use.
@@ -367,6 +417,22 @@ def account():
     return out
 
 
+def account_ahead():
+    """CLICKS1229: when neither the voice list nor the account is remembered, account() starts now beside voices() (0.3 s less waiting).
+    -> a function that gives account()'s answer"""
+    now = time.time()
+    if all(not h or now - h[0] >= s for h, s in ((_CACHE.get("voices"), 600), (_CACHE.get("acct"), 60))):
+        try:
+            from concurrent import futures                     # noqa: PLC0415
+            ex = futures.ThreadPoolExecutor(1, thread_name_prefix="aivo-acct")
+            got = ex.submit(account)
+            ex.shutdown(wait=False)
+            return got.result
+        except RuntimeError:                                   # no thread to be had
+            pass
+    return account
+
+
 def voices():
     """-> [{"id", "name", "category", "gender", "accent", "age", "desc",
     "preview", "library"}], cached 10 min.
@@ -525,8 +591,7 @@ def render(text, voice_id, stability=DEFAULT_STABILITY, seed=None, model=None, v
                              body, timeout=90, raw=True)
             if len(audio) < 1000:
                 raise ProviderError("ElevenLabs sent back no audio", 502, "empty_audio")
-            if voice_id != GRANT_VOICE:
-                audio = strip_mark(audio, model)
+            audio = strip_mark(audio, model)   # Dec 28: every ElevenLabs voice, Grant's clone too
             h = {k.lower(): v for k, v in hdr.items()}
             chars = int(h.get("character-cost") or h.get("x-character-count") or len(text))
             return audio, {"seed": seed, "chars": chars,
