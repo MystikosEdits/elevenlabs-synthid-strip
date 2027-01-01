@@ -225,7 +225,7 @@ EL_MODEL = "eleven_v4"
 GRANT_VOICE, GRANT_MODEL, GRANT_OLD_VOICE = "LkTNr6cHi4rYcZLd4z6O", "eleven_multilingual_v2", "m48UYOU87jFVb8uxFbwQ"
 # 128 kbps mp3 is the best format the Free and Starter plans may ask for
 # (192 needs Creator, PCM needs Pro); it becomes a 48k WAV take on Use.
-EL_FORMAT = "mp3_44100_128"
+EL_FORMAT = "mp3_44100_192"   # Dec 31 2026: 192 kbps source (Creator+; tts_any/tts_ma already use it)
 RENDERS = 3
 # v3's stability is three presets, not a slider: Creative 0.0, Natural 0.5,
 # Robust 1.0. Natural is "closest to the original voice" and still follows

@@ -218,6 +218,17 @@ waveform correlation 0.9900 / 0.9874 (was 0.9854 / 0.9799), 1-2 kHz error
 0.0200 on the clone long clip (same audio as `clone_band_s1000.mp3`); the
 remaining clips could not be re-scored yet (daily classifier quota spent).
 
+## Dec 31 2026 (night) — 192 kbps source format
+
+`reaction-desk/aivo.py` `EL_FORMAT` switched `mp3_44100_128` → `mp3_44100_192`
+(the account's `growing_business` plan accepts it; `tts_any.py` and `tts_ma.py`
+already requested 192). Verified on fresh 192 kbps TTS lines (Adam v4 + Mystikos
+clone): raw is detected by the official watermark endpoint, stripped output
+(`strip_mark`, 1 kHz hybrid) is `is_detected: false`. Backup
+`aivo.py.pre_fmt192_1231`; desk restarted → "restarted in 4.2 s, stale: none".
+AI Speech Classifier re-score of 192 kbps-source outputs is queued for when the
+daily classifier quota resets.
+
 ## Weekly watcher
 
 `watcher/watch.py` runs on the rig every **Monday 10:00** (Windows task
