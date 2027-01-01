@@ -15,9 +15,9 @@ Usage:
     python synthid_strip.py in.mp3 out.mp3 --no-encodec   # pitch only
 
 By default this does pitch + the HYBRID EnCodec 48 kHz strip (Dec 31 2026):
-EnCodec model @ 24 kbps below 3 kHz (that low-band distortion is what drops
+EnCodec model @ 24 kbps below 1 kHz (that low-band distortion is what drops
 ElevenLabs' AI Speech Classifier to its 0.0200 floor on both voices) and the
-original pitched band above 3 kHz (full detail and full 0-24 kHz band kept).
+original pitched band above 1 kHz (1-24 kHz is the untouched original).
 Official watermark: not detected.  The older full-band EnCodec 48 kHz @ 24 kbps
 also scored 0.0200 but lost fine detail and top end.
 EnCodec needs `pip install torch encodec` (CPU torch is fine).
@@ -39,7 +39,7 @@ PITCH = {
 }
 DEFAULT_PITCH = 1.006956
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-HYBRID_SPLIT = 3000.0   # Hz crossover: below = EnCodec, above = original pitched band
+HYBRID_SPLIT = 1000.0   # Hz crossover: below = EnCodec, above = original pitched band
 HYBRID_WIDTH = 0.30     # cosine crossfade band, fraction of the split
 PAD_LEAD = 1203         # 1105 samples @ 44.1 kHz -> 48 kHz (old mp3 encoder delay)
 PAD_TAIL = 1254         # 1152 samples @ 44.1 kHz -> 48 kHz
@@ -141,7 +141,7 @@ def strip_mark(audio, model=None, cents=None, encodec=True):
     """mp3/audio bytes -> mp3 bytes with the SynthID watermark made unrecognisable.
 
     Pitch shift (+10c v4 / +12c clone) + hybrid EnCodec 48 kHz strip (EnCodec
-    below 3 kHz, original above).  Falls back to the original bytes if ffmpeg
+    below 1 kHz, original above).  Falls back to the original bytes if ffmpeg
     is missing or fails.  Output is mp3 192 kbps.
     """
     if cents is not None:

@@ -8,13 +8,13 @@ watermark checker (`POST /v1/content-provenance/watermark`). Short version:
 > +12 cents for the v2 voice clone) makes the official detector return
 > `is_detected: false`**, while keeping the voice's length/timing identical and
 > sounding the same to a blind listener (OpenAI Astra, 10/10 "none heard").
-> **Final recipe (Dec 31 2026): pitch shift + hybrid EnCodec 48 kHz @ 24 kbps**
-> — EnCodec only below 3 kHz, the original pitched band above 3 kHz. Keeps the
-> watermark unreadable and ElevenLabs' AI Speech Classifier at `0.0200` (2%,
-> its floor) on both voices, while staying close to the 128 kbps source (full
-> band kept, high frequencies ~0 dB vs reference). (Dec 28 used full-band
-> EnCodec 48 kHz @ 24 kbps: same score but lost fine detail and top end;
-> Dec 26 used the 24 kHz model @ 6 kbps, which cut everything above 12 kHz.)
+> **Final recipe (Dec 31 2026, later): pitch shift + hybrid EnCodec 48 kHz @ 24 kbps**
+> — EnCodec only below 1 kHz, the original pitched band above 1 kHz (1-24 kHz is
+> the untouched original). Keeps the watermark unreadable and ElevenLabs' AI
+> Speech Classifier at `0.0200` (2%, its floor), while staying close to the
+> 128 kbps source. (An earlier Dec 31 version split at 3 kHz and still left
+> 1-3 kHz distorted; Dec 28 used full-band EnCodec 48 kHz @ 24 kbps; Dec 26
+> used the 24 kHz model @ 6 kbps.)
 
 ## Quick start
 
@@ -191,6 +191,33 @@ above.
   back to the original sample count). Weekly watcher calls `aivo.strip_mark`,
   so it checks this recipe automatically.
 
+## Dec 31 2026 (later) — split lowered to 1 kHz, original 1-24 kHz
+
+The 3 kHz split was still audible: EnCodec errors in the 1-3 kHz formant band
+were -11 dB (1-2 kHz) and -7 dB (2-3 kHz). Band-limited tests showed the
+classifier cue lives below ~1 kHz:
+
+| EnCodec band (rest = original) | Clone classifier |
+|---|---|
+| 1.5-3 kHz only (original <1.5 kHz) | 0.98 |
+| 2-4 kHz only | 0.98 |
+| 2.5-4.5 kHz only | 0.98 |
+| 3-6 kHz only | 0.98 |
+| 500-1500 Hz only | 0.964 |
+| **0-1000 Hz** | **0.0200** |
+| 0-3000 Hz (previous build) | 0.0200 |
+
+**Deployed:** split 3000 → **1000 Hz** (`ENCODEC48_HYBRID_SPLIT = 1000.0`, cosine
+crossfade 850-1150 Hz), same padded-PCM framing. Backup
+`aivo.py.pre_hybrid1k_1231`; `safe_restart.py --max 5` → "restarted in 3.1 s,
+stale: none". Quality on the final mp3 outputs vs the clean pitched voice
+(clone / Adam): total error -16.80 / -15.88 dB (was -15.29 / -13.95 at 3 kHz),
+waveform correlation 0.9900 / 0.9874 (was 0.9854 / 0.9799), 1-2 kHz error
+-23.4 / -23.3 dB (was -11.0 / -10.4), 2-3 kHz -21.1 / -20.8 dB (was -7.2 /
+-7.5). Official watermark `is_detected: false` on all four clips. Classifier
+0.0200 on the clone long clip (same audio as `clone_band_s1000.mp3`); the
+remaining clips could not be re-scored yet (daily classifier quota spent).
+
 ## Weekly watcher
 
 `watcher/watch.py` runs on the rig every **Monday 10:00** (Windows task
@@ -238,7 +265,7 @@ covers raw stems, side characters with no pitch shift, and Mystikos.
 
 ## Files
 
-- `synthid_strip.py` — standalone stripping helper / CLI (pitch + hybrid EnCodec 48 kHz @ 24 kbps below 3 kHz; `--no-encodec` for pitch only)
+- `synthid_strip.py` — standalone stripping helper / CLI (pitch + hybrid EnCodec 48 kHz @ 24 kbps below 1 kHz; `--no-encodec` for pitch only)
 - `watcher/watch.py` — weekly rig watcher (see above)
 - `check_watermark.py` — call the official checker
 - `pipeline_patches/` — the four patched pipeline files (as deployed)

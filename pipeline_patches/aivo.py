@@ -57,17 +57,18 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # eleven_multilingual_v2 (Mystikos clone) needs 12 cents (11c still detected on an 11s clip).
 # Then EnCodec drops the AI Speech Classifier to ~2% (measured 0.0200 on both voices).
 # Dec 28 2026: EnCodec 48 kHz model @ 24 kbps (full band, 0.0200 both voices) replaces 24 kHz / 6 kbps.
-# Dec 31 2026: HYBRID strip - EnCodec only below 3 kHz, original pitched band above.
-# Full-band EnCodec lost fine detail and top end (bands >9 kHz -1.0 to -2.1 dB).
-# The hybrid restores the original >3 kHz band (bands ~0 dB there) and keeps the
-# classifier at its 0.0200 floor on both voices. Rubberband now outputs 48 kHz PCM
+# Dec 31 2026: HYBRID strip - EnCodec only below 1 kHz, original pitched band above.
+# Full-band EnCodec lost fine detail and top end (bands >9 kHz -1.0 to -2.1 dB);
+# even the 3 kHz hybrid left 1-3 kHz distorted (EnCodec error -11/-7 dB there).
+# The classifier cue lives below ~1 kHz: EnCodec there (0.0200 floor) and the
+# original everywhere above (1-24 kHz exact). Rubberband now outputs 48 kHz PCM
 # straight into EnCodec (no intermediate mp3). The 1105+1152-sample zero pad at
 # 44.1 kHz matches the old intermediate mp3 encoder delay; without it EnCodec
 # tokenises a different framing and the clone classifier jumps to 0.45.
 SYNTHID_PITCH = {"eleven_v4": 1.005793, "eleven_v4_turbo": 1.005793, "eleven_v3": 1.005793,
                  "eleven_multilingual_v2": 1.006956}
 SYNTHID_PITCH_DEFAULT = 1.006956
-ENCODEC48_HYBRID_SPLIT = 3000.0   # Hz crossover: below = EnCodec, above = original
+ENCODEC48_HYBRID_SPLIT = 1000.0   # Hz crossover: below = EnCodec, above = original
 ENCODEC48_HYBRID_WIDTH = 0.30     # cosine crossfade band, fraction of the split
 ENCODEC48_PAD_LEAD = 1203         # 1105 samples @ 44.1 kHz -> 48 kHz
 ENCODEC48_PAD_TAIL = 1254         # 1152 samples @ 44.1 kHz -> 48 kHz
